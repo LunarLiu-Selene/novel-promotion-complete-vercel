@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+小说推文文案生成器 - Web应用版本
+提供友好的Web界面，支持实时生成和预览
+"""
+
+from flask import Flask, render_template, request, jsonify
+import random
+import json
+import requests
+from datetime import datetime
+from typing import Dict, List
+import os
+from pathlib import Path
+
+# 获取项目根目录
+if __name__ == '__main__':
+    # 开发环境
+    project_root = Path(__file__).parent
+else:
+    # Vercel环境
+    project_root = Path(__file__).parent.parent
+
+# 创建Flask应用，指定模板和静态文件路径
+app = Flask(__name__, 
+           template_folder=str(project_root / 'templates'),
+           static_folder=str(project_root / 'static'))
+
+# Vercel环境配置
+if os.environ.get('VERCEL'):
+    app.config['TEMPLATES_AUTO_RELOAD'] = False
+    app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 31536000  # 1年缓存
+else:
+    app.config['TEMPLATES_AUTO_RELOAD'] = True
+    app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
+
+class NovelPromotionWebGenerator:
+    def __init__(self):
+        self.deepseek_api_key = "sk-3f70e594368645d7a45fbdc1c173fe61"
+        self.api_url = "https://api.deepseek.com/v1/chat/completions"
+        
+        # 6种文案风格配置
+        self.style_configs = {
+            "工具分享型": {
+                "description": "分享实用工具和经验，建立专业形象",
+                "hook_style": "经验分享式开头",
+                "tone": "友好专业，乐于分享"
+            },
+            "避雷警告型": {
+                "description": "通过踩坑经历建立信任，提供避坑指南",
+                "hook_style": "警告预警式开头",
+                "tone": "紧迫感，过来人口吻"
+            },
+            "成果展示型": {
+                "description": "用数据和结果吸引关注，展示成功案例",
+                "hook_style": "成果展示式开头",
+                "tone": "自信成功，激励他人"
+            },
+            "工具合集型": {
+                "description": "系统性介绍多个工具，提供完整解决方案",
+                "hook_style": "需求导向式开头",
+                "tone": "系统全面，实用导向"
+            },
+            "避坑指南型": {
+                "description": "预警式内容，增加价值感和可信度",
+                "hook_style": "避雷预警式开头",
+                "tone": "理性分析，客观中立"
+            },
+            "干货合集型": {
+                "description": "全面的知识整理分享，价值感满满",
+                "hook_style": "价值承诺式开头",
+                "tone": "干货满满，超值分享"
+            }
+        }
+        
+        # 魔音工坊详细信息
+        self.moyin_comprehensive = {
+            "基本信息": {
+                "名称": "魔音工坊",
+                "定位": "专业AI配音软件的全方位解决方案",
+                "特色": "达人热推的短视频/有声书AI配音平台"
+            },
+            "核心功能": {
+                "声音库": "500+优质声音，多领域覆盖",
+                "AI配音": "文字转语音，自然流畅",
+                "音频编辑": "Word般体验的音频编辑器",
+                "调音功能": "近20个调音功能，逐句试听、多音字、停顿、重读、局部变速",
+                "声音定制": "AI声音克隆，个性化定制",
+                "视频云剪辑": "智能剪辑工具，内容一键视频化"
+            },
+            "热门声音": ["魔云熙", "魔晓梦", "魔影溪pro", "采采", "魔青言Pro", "魔超越", "贝儿"],
+            "推荐参数": {
+                "女频爆款": "魔晓梦 | 默认 | 语速1.5 | 解说模式开启",
+                "男频爆款": "魔云熙 | 严肃 | 语速1.2 | 语调-1 | 解说模式开启"
+            },
+            "适用场景": ["小说推文", "短视频配音", "有声书制作", "解说视频", "商业配音", "直播助理"]
+        }
+        
+        # 其他工具分类库
+        self.tool_categories = {
+            "配音类工具": [
+                {"name": "TTS配音", "desc": "操作简单小白友好，性价比之选，通常比其他便宜", "rating": 4},
+                {"name": "讯飞配音", "desc": "科大讯飞出品，专业级配音效果，企业级应用", "rating": 5},
+                {"name": "九锤配音", "desc": "价格便宜适合预算有限，音质一般但够用", "rating": 3},
+                {"name": "配音神器", "desc": "专业配音工具，支持男频女频参数调节", "rating": 4}
+            ],
+            "视频剪辑工具": [
+                {"name": "剪映", "desc": "永远的滴神！剪辑、字幕、特效、音画同步一键搞定，新手必备", "rating": 5},
+                {"name": "漫影快剪", "desc": "漫画推文制作神器，内置海量素材，一键生成漫画推文", "rating": 4},
+                {"name": "推文助手", "desc": "一站式推文制作工具，视频剪辑、字幕生成全搞定", "rating": 4}
+            ],
+            "去水印工具": [
+                {"name": "皮皮去水印", "desc": "免费无广告，单张处理超快，简单易用", "rating": 4},
+                {"name": "哼哼猫", "desc": "批量处理yyds，付费但超值，适合大量素材", "rating": 5},
+                {"name": "魔音工坊去水印", "desc": "集成在魔音工坊内，复制链接即可去水印", "rating": 4}
+            ],
+            "安全检测工具": [
+                {"name": "句无忧", "desc": "一键检测敏感词，检测全面准确，保命必备", "rating": 5},
+                {"name": "句易网", "desc": "老牌敏感词检测工具，可靠稳定，批量筛查高效", "rating": 5}
+            ],
+            "AI创作助手": [
+                {"name": "豆包AI", "desc": "字节跳动出品，智能对话助手，文本创作润色修改原文", "rating": 4},
+                {"name": "ChatGPT", "desc": "全球领先AI聊天机器人，内容创作灵感、语言翻译样样精通", "rating": 5},
+                {"name": "DeepSeek", "desc": "国产AI新星，专业文本处理，润色修改原文小说效果佳", "rating": 4},
+                {"name": "ThinkAI", "desc": "一站式AI工具网站，GPT国内镜像，AI工具导航", "rating": 4}
+            ],
+            "推文平台": [
+                {"name": "知乎故事会", "desc": "短篇推文首选，剧情紧凑改文轻松，起量快新手友好", "rating": 5},
+                {"name": "番茄小说", "desc": "长篇IP多流量大，需要更强改文能力，收益稳定", "rating": 5},
+                {"name": "七猫小说", "desc": "免费阅读模式，用户基数大，需要精细化运营", "rating": 4},
+                {"name": "云推巨量", "desc": "小说授权平台，海量优质小说资源，轻松获取授权", "rating": 4}
+            ],
+            "设计工具": [
+                {"name": "创客贴", "desc": "图文党福音，排版设计超方便，0基础也能上手", "rating": 4},
+                {"name": "Canva", "desc": "国际化设计工具，模板丰富专业，设计感强", "rating": 5},
+                {"name": "稿定设计", "desc": "在线设计平台，排版加图方便，适合快速制作", "rating": 4}
+            ]
+        }
+        
+        # 热门标题模板库
+        self.dynamic_title_templates = [
+            "播放{low_num}和{high_num}差在哪？这些工具我用了{years}年",
+            "真心建议❗{field}工具收藏这篇就够了❗",
+            "{percent}%的{platform}博主都在用的{count}个工具🔥",
+            "做{field}工具大揭秘~（全）亲测好用到爆🔥",
+            "新手真的不要乱做{field}，后果太严重！",
+            "没想到{field}竟然被我做成了！月入{income}的秘密",
+            "救命啊❗{field}新手必看避坑指南，骂醒一个是一个",
+            "{field}从0到{achievement}的工具清单，全程干货",
+            "这{count}个{field}工具，早用早受益！新手速码",
+            "{field}工具合集｜{count}个神器助你月入过万🔥"
+        ]
+
+    def call_deepseek_api(self, prompt: str) -> str:
+        """调用DeepSeek API"""
+        headers = {
+            "Authorization": f"Bearer {self.deepseek_api_key}",
+            "Content-Type": "application/json"
+        }
+        
+        data = {
+            "model": "deepseek-chat",
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.8,  # 增加创意度
+            "max_tokens": 2000   # 减少token数量提高速度
+        }
+        
+        # 增加重试机制
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                # 增加超时时间到90秒
+                response = requests.post(self.api_url, headers=headers, json=data, timeout=90)
+                if response.status_code == 200:
+                    result = response.json()
+                    return result['choices'][0]['message']['content']
+                elif response.status_code == 429:  # 频率限制
+                    if attempt < max_retries - 1:
+                        import time
+                        time.sleep(5)  # 等待5秒后重试
+                        continue
+                    return "API调用频率超限，请稍后重试"
+                else:
+                    return f"API调用失败 (状态码: {response.status_code})\n请检查API密钥和网络连接"
+            except requests.exceptions.Timeout:
+                if attempt < max_retries - 1:
+                    continue  # 重试
+                return "API调用超时，网络连接可能不稳定，请稍后重试"
+            except requests.exceptions.ConnectionError:
+                if attempt < max_retries - 1:
+                    import time
+                    time.sleep(3)
+                    continue
+                return "网络连接错误，请检查网络设置"
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    continue
+                return f"API调用异常: {str(e)}"
+
+    def select_tools_by_count(self, count: int, exclude_moyin: bool = True) -> List[Dict]:
+        """根据数量智能选择工具"""
+        all_tools = []
+        for category, tools in self.tool_categories.items():
+            for tool in tools:
+                tool_copy = tool.copy()
+                tool_copy['category'] = category
+                all_tools.append(tool_copy)
+        
+        # 确保每个类别都有代表
+        selected = []
+        categories = list(self.tool_categories.keys())
+        
+        # 先从每个类别选一个高评分的
+        for category in categories:
+            category_tools = [t for t in all_tools if t['category'] == category]
+            if category_tools:
+                best_tool = max(category_tools, key=lambda x: x['rating'])
+                selected.append(best_tool)
+                all_tools.remove(best_tool)
+        
+        # 补充到指定数量
+        remaining_count = count - 1 - len(selected)  # -1 for 魔音工坊
+        if remaining_count > 0 and all_tools:
+            additional = random.sample(all_tools, min(remaining_count, len(all_tools)))
+            selected.extend(additional)
+        
+        return selected[:count-1]  # 确保不超过指定数量
+
+    def generate_smart_titles(self, style: str, count: int = 5) -> List[str]:
+        """生成智能标题"""
+        titles = []
+        templates = random.sample(self.dynamic_title_templates, min(count, len(self.dynamic_title_templates)))
+        
+        # 根据风格调整参数范围
+        style_params = {
+            "工具分享型": {"field": "小说推文", "tone": "分享"},
+            "避雷警告型": {"field": "小说推文", "tone": "警告"},
+            "成果展示型": {"field": "小说推文", "tone": "成果"},
+            "工具合集型": {"field": "推文制作", "tone": "合集"},
+            "避坑指南型": {"field": "短视频", "tone": "指南"},
+            "干货合集型": {"field": "新媒体运营", "tone": "干货"}
+        }
+        
+        base_params = style_params.get(style, {"field": "小说推文", "tone": "分享"})
+        
+        for template in templates:
+            params = {
+                "low_num": random.choice(["500", "1000", "2000"]),
+                "high_num": random.choice(["50w", "100w", "500w"]),
+                "years": random.choice(["3", "5", "8"]),
+                "field": base_params["field"],
+                "platform": random.choice(["小红书", "抖音", "B站"]),
+                "count": random.choice(["6", "8", "10"]),
+                "percent": random.choice(["85", "90", "95"]),
+                "achievement": random.choice(["月入过万", "百万播放", "10w粉丝"]),
+                "income": random.choice(["5k", "1w", "2w"])
+            }
+            
+            try:
+                title = template.format(**params)
+                titles.append(title)
+            except KeyError:
+                titles.append(template.replace('{', '').replace('}', ''))
+        
+        return titles
+
+    def create_enhanced_prompt(self, style: str, tool_count: int, selected_tools: List[Dict]) -> str:
+        """创建增强版AI提示词"""
+        style_info = self.style_configs[style]
+        
+        prompt = f"""
+你是一位专业的小说推文营销专家，请生成一篇{style}的小说推文分享文案。
+
+## 文案要求
+**风格**: {style} - {style_info['description']}
+**语调**: {style_info['tone']}
+**开头**: {style_info['hook_style']}
+**字数**: 700字左右
+
+## 必须包含的核心工具
+**魔音工坊** (重点推荐):
+{json.dumps(self.moyin_comprehensive, ensure_ascii=False, indent=2)}
+
+## 其他推荐工具
+{json.dumps(selected_tools, ensure_ascii=False, indent=2)}
+
+## 内容结构要求
+1. **吸引力开头**: 使用{style_info['hook_style']}，立即抓住读者注意力
+2. **魔音工坊简单种草**: 用1-2句话简单介绍其亮点功能，自然融入推荐
+3. **其他工具介绍**: 
+   - 如果总工具数≤8个: 每个工具用1句话介绍核心功能
+   - 如果总工具数>8个: 按分类简洁罗列，一句话概括主要用途
+4. **实用技巧**: 提供具体的使用建议和参数设置
+5. **避坑提醒**: 分享实用的注意事项
+
+## 写作风格
+- 使用适量表情符号增加活跃度
+- 语言亲切自然，像朋友分享经验
+- 包含具体数据和案例提升可信度
+- 分点分段，便于阅读
+- 体现小说推文领域的专业性
+- **格式要求**: 避免使用过多的#号标题，用数字序号、小标题或表情符号来分段
+
+## 重要提醒
+**严格控制字数在700字左右，不要超过750字**
+- 魔音工坊介绍控制在50字以内
+- 其他工具介绍要简洁精炼
+- 整体内容紧凑有力，避免冗长描述
+
+请直接输出完整的文案内容，无需额外说明。
+"""
+        return prompt
+
+    def generate_image_suggestions(self, style: str, count: int = 2) -> List[str]:
+        """根据风格生成配图建议"""
+        base_suggestions = {
+            "工具分享型": [
+                "封面：小说推文工具分享主题背景 + 魔音工坊logo居中 + '实用工具推荐'大字标题 + 下方罗列6-8个工具图标网格 + 底部'亲测好用'标签 + 温暖橙色调",
+                "封面：手机屏幕截图拼贴风格 + 展示魔音工坊界面和其他工具界面 + '我在用的神器'手写字体标题 + 左右分栏布局展示工具效果对比 + 清新蓝绿色调",
+                "封面：工具箱概念设计 + 魔音工坊作为主要工具居中放大 + 周围环绕其他小工具图标 + '小说推文必备神器'醒目标题 + 科技感紫色渐变背景"
+            ],
+            "避雷警告型": [
+                "封面：红色警告背景 + '避坑指南'大字标题 + 中央放置踩坑vs成功的对比图示 + 魔音工坊作为推荐解决方案高亮显示 + 底部'血泪教训'小字提醒",
+                "封面：交通标志风格设计 + 红色禁止标识覆盖错误做法 + 绿色对勾标识正确方法 + 魔音工坊等工具作为安全选择展示 + '新手必看'标签",
+                "封面：漫画风格插画 + 小人踩坑场景 + 魔音工坊作为救星出现 + '这些坑我都踩过'对话框 + 黄色警示色调 + 底部罗列常见错误"
+            ],
+            "成果展示型": [
+                "封面：数据可视化风格 + 播放量增长曲线图居中 + 魔音工坊等工具logo作为增长节点 + '月入过万实录'金色标题 + 深蓝商务背景 + 具体收益数字展示",
+                "封面：前后对比拼图 + 左侧'使用前'灰暗数据 + 右侧'使用后'亮眼成绩 + 中间魔音工坊等工具作为转折点 + '逆袭之路'励志标题 + 渐变色彩",
+                "封面：成功案例展示墙 + 多个爆款视频缩略图拼贴 + 魔音工坊配音效果波形图 + '这些爆款都在用'标题 + 金色奖杯元素 + 具体播放量标注"
+            ],
+            "工具合集型": [
+                "封面：工具大全海报风格 + 网格布局展示所有工具 + 魔音工坊占据C位 + '小说推文工具全家桶'标题 + 每个工具配简短功能说明 + 整洁白色背景",
+                "封面：思维导图设计 + 中心'小说推文'节点 + 分支连接各类工具 + 魔音工坊分支最粗最亮 + '一站式解决方案'副标题 + 彩色分类标识",
+                "封面：工具链流程图 + 从创作到发布的完整流程 + 每个环节标注对应工具 + 魔音工坊在配音环节突出显示 + '高效创作流水线'标题 + 流畅箭头连接"
+            ],
+            "避坑指南型": [
+                "封面：检查清单风格 + 纸质便签贴设计 + 每条避坑建议配对勾图标 + 魔音工坊作为推荐选项高亮 + '避坑必看清单'手写标题 + 温馨黄色便签背景",
+                "封面：时间线设计 + 展示平台规则变化历程 + 关键节点标注影响 + 魔音工坊等安全工具推荐 + '规则变迁史'标题 + 严肃灰蓝色调",
+                "封面：问答对话框设计 + Q&A形式展示常见问题 + 魔音工坊等作为解决方案 + '常见问题解答'标题 + 对话气泡元素 + 友好绿色主色调"
+            ],
+            "干货合集型": [
+                "封面：知识卡片拼贴 + 多张小卡片展示不同技巧 + 魔音工坊卡片居中放大 + '干货满满'印章效果 + 复古牛皮纸质感 + 手绘风格边框",
+                "封面：价值评估表格 + 雷达图展示各工具评分 + 魔音工坊各项指标突出 + 'ROI分析报告'专业标题 + 商务图表风格 + 蓝色专业色调",
+                "封面：宝藏地图概念 + X标记各个干货点位置 + 魔音工坊作为最大宝箱 + '干货藏宝图'冒险风格标题 + 古地图纹理背景 + 金色宝藏元素"
+            ]
+        }
+        
+        suggestions = base_suggestions.get(style, [
+            "工具界面截图拼图 + 效果对比数据",
+            "使用流程图 + 成果展示图表",
+            "魔音工坊配音展示 + 工具组合使用效果图"
+        ])
+        
+        return suggestions[:count]
+
+# 创建全局生成器实例
+generator = NovelPromotionWebGenerator()
+
+@app.route('/')
+def index():
+    """主页"""
+    return render_template('index.html', 
+                         styles=list(generator.style_configs.keys()),
+                         style_configs=generator.style_configs)
+
+@app.route('/generate', methods=['POST'])
+def generate_content():
+    """生成内容API"""
+    try:
+        data = request.get_json()
+        style1 = data.get('style1', '工具分享型')
+        style2 = data.get('style2', '成果展示型')
+        count1 = int(data.get('count1', 8))
+        count2 = int(data.get('count2', 12))
+        
+        # 生成单篇文案（使用style1和count1）
+        selected_tools = generator.select_tools_by_count(count1)
+        prompt = generator.create_enhanced_prompt(style1, count1, selected_tools)
+        content = generator.call_deepseek_api(prompt)
+        
+        main_content = {
+            "风格": style1,
+            "工具数量": count1,
+            "选中工具": [tool['name'] for tool in selected_tools] + ["魔音工坊"],
+            "内容": content
+        }
+        
+        # 生成标题和配图建议（增加到3个配图建议）
+        titles = generator.generate_smart_titles(style1, 5)
+        image_suggestions = generator.generate_image_suggestions(style1, 3)  # 生成3个配图建议
+        
+        result = {
+            "success": True,
+            "生成时间": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "主体文案": main_content,
+            "热门标题": titles,
+            "配图建议": image_suggestions
+        }
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        return jsonify({
+            "success": False,
+            "error": f"生成失败: {str(e)}"
+        }), 500
+
+@app.route('/tools')
+def get_tools():
+    """获取工具信息API"""
+    return jsonify({
+        "魔音工坊": generator.moyin_comprehensive,
+        "工具分类": generator.tool_categories
+    })
+
+if __name__ == '__main__':
+    import os
+    port = int(os.environ.get('PORT', 5000))
+    app.run(debug=True, host='0.0.0.0', port=port)
